@@ -2302,13 +2302,17 @@ function progressSeries(ctx, key){
   return pts;
 }
 const exKey = e => e.lib ? "lib:" + e.lib : "n:" + norm(e.name);
-/* [key, name, isSub]: exercises that were only ever done as a one-time replacement come last (isSub) */
+/* [key, name, isSub, label]: an exercise that was only ever a one-time replacement sits right under the exercise it
+   replaced (the latest one, if it replaced several); if that one has no weights yet, it goes last with its name spelled out */
 function progressOptions(ctx){
-  const seen = new Map(), own = new Set();
-  workoutsOf(ctx).forEach(w => (w.entries || []).forEach(e => { const k = exKey(e); if (!e.subFor) own.add(k); if (e.weight != null && e.weight !== "" && !seen.has(k)) seen.set(k, e.name); }));
+  const seen = new Map(), own = new Set(), parent = new Map();
+  workoutsOf(ctx).forEach(w => (w.entries || []).forEach(e => { const k = exKey(e); if (!e.subFor) own.add(k); else if (!parent.has(k)) parent.set(k, e.subFor); if (e.weight != null && e.weight !== "" && !seen.has(k)) seen.set(k, e.name); }));
   programsOf(ctx).forEach(p => (p.days || []).forEach(d => (d.ex || []).forEach(x => own.add(exKey(x)))));
-  const all = [...seen.entries()].map(([k, n]) => [k, n, !own.has(k)]);
-  return [...all.filter(o => !o[2]), ...all.filter(o => o[2])];
+  const main = [], subs = [];
+  seen.forEach((n, k) => { if (own.has(k)) main.push([k, n, false, n]); else subs.push([k, n, true, "↳ " + n]); });
+  const under = k => subs.filter(o => exKey(parent.get(o[0])) === k);
+  const out = main.flatMap(o => [o, ...under(o[0])]);
+  return [...out, ...subs.filter(o => !out.includes(o)).map(([k, n]) => [k, n, true, `${n} (במקום ${parent.get(k).name})`])];
 }
 
 /* ---- one-time replacement of an exercise inside one workout ----
@@ -2667,7 +2671,7 @@ function progressCard(ctx){
   const key = (TR.prog && TR.prog[ctx] && opts.some(o => o[0] === TR.prog[ctx])) ? TR.prog[ctx] : opts[0][0];
   return `<section class="card stack" aria-label="התקדמות">
     <h3>התקדמות במשקל</h3>
-    <select id="tr-prog" data-ctx="${esc(ctx)}" aria-label="בחר תרגיל">${(() => { const o = ([k, n]) => `<option value="${esc(k)}" ${k === key ? "selected" : ""}>${esc(n)}</option>`; const subs = opts.filter(x => x[2]); return opts.filter(x => !x[2]).map(o).join("") + (subs.length ? `<optgroup label="תחליפים">${subs.map(o).join("")}</optgroup>` : ""); })()}</select>
+    <select id="tr-prog" data-ctx="${esc(ctx)}" aria-label="בחר תרגיל">${opts.map(([k, , , l]) => `<option value="${esc(k)}" ${k === key ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
     ${progressChart(progressSeries(ctx, key), swapsOf(ctx, key))}
   </section>`;
 }
