@@ -232,7 +232,13 @@ body.signed-out nav.tabs{display:none}
 .secbar .seg{padding:4px;border-radius:18px;background:var(--surface);box-shadow:var(--shadow)}
 .secbar .seg button{min-height:46px;font-size:1rem;border-radius:14px}
 .secbar .seg button[aria-pressed="true"]{background:linear-gradient(135deg,var(--hero-a),var(--hero-b));color:#fff;box-shadow:none}
-body.signed-out .secbar{display:none}
+body.signed-out .secbar,body.signed-out .viewbar{display:none}
+/* coach only: which view the app shows */
+.viewbar{padding:4px 16px 2px;position:relative}
+.viewbar[hidden]{display:none}
+.viewbar select{width:100%;min-height:46px;-webkit-appearance:none;appearance:none;border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--ink,inherit);font:inherit;font-weight:700;padding:0 16px 0 44px;cursor:pointer}
+.viewbar svg{position:absolute;left:32px;top:50%;width:18px;height:18px;transform:translateY(-50%);pointer-events:none;color:var(--accent)}
+body.coach-view nav.tabs{display:none}
 /* training */
 .btn.sm{min-height:38px;padding:6px 12px;font-size:.9rem;border-radius:13px}
 .prog{display:flex;flex-direction:column;gap:10px}
@@ -305,6 +311,10 @@ details summary{cursor:pointer;color:var(--accent);font-weight:700}
     <h1><img class="logo" src="../icons/icon.svg" alt="" aria-hidden="true">מעקב כושר <span class="tag">ארגז חול</span></h1></div>
     <span id="store-pill" class="store-pill"><i></i><span>טוען…</span></span>
   </header>
+  <div class="viewbar" id="viewbar" hidden><select id="view-sel" aria-label="בחירת תצוגה">
+    <option value="user">תצוגת משתמש</option>
+    <option value="coach">תצוגת מאמן</option>
+  </select><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div>
   <div class="secbar" id="secbar" hidden><div class="seg" role="group" aria-label="אזור באפליקציה">
     <button data-act="sec" data-s="food" aria-pressed="true">תזונה</button>
     <button data-act="sec" data-s="train" aria-pressed="false">תוכנית אימון</button>
@@ -316,7 +326,6 @@ details summary{cursor:pointer;color:var(--accent);font-weight:700}
   <button data-act="tab" data-tab="saved"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1Z"/></svg>שמורים</button>
   <button data-act="tab" data-tab="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20V4M4 20h16"/><path d="M8 14v3M12 10v7M16 12v5"/></svg>היסטוריה</button>
   <button data-act="tab" data-tab="train"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 9v6M6 7v10M18 7v10M21 9v6M6 12h12"/></svg>אימונים</button>
-  <button data-act="tab" data-tab="admin" id="tab-admin" style="display:none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.8-3 3-4.5 5.5-4.5s4.7 1.5 5.5 4.5"/><circle cx="17" cy="9" r="2.4"/><path d="M15.5 14.6c2.3.1 4 1.4 4.8 4.4"/></svg>מתאמנים</button>
   <button data-act="tab" data-tab="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg>הגדרות</button>
 </div></nav>
 <input type="file" id="lbl-file" class="hidden-file" accept="image/*" capture="environment" tabindex="-1" aria-hidden="true">
@@ -675,7 +684,7 @@ const basicById = id => BASIC.find(b => b.id === id);
 
 /* ============ storage ============ */
 const DEFAULTS = {maintenance:2000, calGoal:1700, proteinGoal:120, unsurePct:25, sheet:null, roundUp:false};
-const S = { sec:"food", tab:"today", day:null, q:"", hist:30, sample:null, mcp:null, tabCache:{} };
+const S = { view:"user", sec:"food", tab:"today", day:null, q:"", hist:30, sample:null, mcp:null, tabCache:{} };
 
 const Store = {
   mode:"loading", coll:null, docs:{}, queues:{}, loaded:false, slow:false,
@@ -764,8 +773,10 @@ function render(){
   try { kdUpdate(); } catch (e) {}
   const pill = $("#store-pill");
   if (!Auth.user) { pill.className = "store-pill local"; pill.lastElementChild.textContent = "לא מחובר"; return; }
-  $("#tab-admin").style.display = Auth.isAdmin ? "" : "none";
+  $("#viewbar").hidden = !Auth.isAdmin; $("#view-sel").value = S.view;
+  document.body.classList.toggle("coach-view", S.view === "coach");
   applyModules();
+  if (S.view === "coach" && !ADM.sel) $("#secbar").hidden = true; // the food/training choice matters only inside a trainee's page
   if (Store.mode === "cloud") { pill.className = "store-pill"; pill.lastElementChild.textContent = Store.slow ? "אין חיבור, מנסה שוב" : "נשמר בחשבון שלך"; }
   else if (Store.mode === "local") { pill.className = "store-pill local"; pill.lastElementChild.textContent = "בדפדפן הזה בלבד"; }
   document.querySelectorAll("nav.tabs button").forEach(b => b.setAttribute("aria-current", b.dataset.tab === S.tab ? "page" : "false"));
@@ -1763,6 +1774,7 @@ const Auth = {
     S.sample = Claude; S.mcp = null;
     try { const { data } = await SB.from("profiles").select("role,display_name,disabled,food_enabled,workouts_enabled").eq("id", this.user.id).maybeSingle();
       this.profile = data || {}; this.isAdmin = !!(data && data.role === "admin");
+      S.view = "user"; S.sec = "food"; S.tab = "today"; VIEW_KEEP.user = VIEW_KEEP.coach = null;
       if (data && data.disabled) { this.started = false; await SB.auth.signOut(); AUTHV.mode = "login"; AUTHV.err = "החשבון שלך הושבת. פנה למאמן שלך."; showAuth(); return; }
     } catch (e) {}
     $("#view").innerHTML = `<div class="empty">טוען את הנתונים שלך…</div>`;
@@ -2085,6 +2097,19 @@ views.admin = () => {
     ${testCount ? `<button class="btn ghost" data-act="adm-showtest">${ADM.showTest ? "הסתר" : "הצג"} משתמשי בדיקה (${testCount})</button>` : ""}`;
 };
 
+/* Coach only: "תצוגת משתמש" is his own food + training, "תצוגת מאמן" is the trainees area.
+   Each view remembers its own section, and the user view its tab. The app always opens in the user view. */
+const VIEW_KEEP = {user:null, coach:null};
+function setView(v){
+  if (!Auth.isAdmin || v === S.view) return;
+  wdPark(); VIEW_KEEP[S.view] = {sec:S.sec, tab:S.tab};
+  const k = VIEW_KEEP[v] || {sec:"food", tab:"today"};
+  S.view = v; S.sec = k.sec; S.tab = v === "coach" ? "admin" : k.tab;
+  if (TR.mode !== "home") { TR.mode = "home"; TR.draft = null; TR.w = null; }
+  closeSheet(); render(); window.scrollTo(0, 0);
+}
+$("#view-sel").addEventListener("change", e => setView(e.target.value));
+
 /* ============ events ============ */
 const ACT = {
   "tab": el => { wdPark(); S.tab = el.dataset.tab; if (TR.mode !== "home" && !(TR.mode === "edit" && TR.ctx !== "self" && S.tab === "admin")) { TR.mode = "home"; TR.draft = null; TR.w = null; } closeSheet(); render(); window.scrollTo(0, 0); },
@@ -2216,7 +2241,7 @@ const MODS = () => { const p = Auth.profile || {}; const m = {food: p.food_enabl
   return m; };
 const TAB_MOD = {today:"food", saved:"food", history:"food", train:"train"};
 /* Two sections, picked at the top: תזונה (food, default) and תוכנית אימון (training).
-   The bottom tabs show only the chosen section's tabs, plus מתאמנים (coach) and הגדרות. */
+   The bottom tabs show only the chosen section's tabs, plus הגדרות. The coach's trainees area is a separate view (setView). */
 function applyModules(){
   const m = MODS();
   if (!m[S.sec]) S.sec = m.food ? "food" : m.train ? "train" : S.sec;
