@@ -1140,10 +1140,11 @@ function closeSheet(){
   const w = $("#sheet-wrap"); w.classList.remove("open"); w.setAttribute("aria-hidden", "true"); $("#sheet").innerHTML = "";
   if (sheetCleanup) { sheetCleanup(); sheetCleanup = null; }
 }
-function confirmBox(title, body, okLabel){
+/* noLabel: for "stay" dialogs, names the safe button and makes it the highlighted one */
+function confirmBox(title, body, okLabel, noLabel){
   return new Promise(res => {
     openSheet(`<div class="sheet-head"><h2>${esc(title)}</h2></div><p class="muted">${esc(body)}</p>
-      <div class="actions"><button class="btn" id="cf-no">ביטול</button><button class="btn primary" id="cf-yes">${esc(okLabel)}</button></div>`);
+      <div class="actions"><button class="btn${noLabel ? " primary" : ""}" id="cf-no">${esc(noLabel || "ביטול")}</button><button class="btn ${noLabel ? "danger" : "primary"}" id="cf-yes">${esc(okLabel)}</button></div>`);
     $("#cf-no").onclick = () => { sheetCleanup = null; closeSheet(); res(false); };
     $("#cf-yes").onclick = () => { sheetCleanup = null; closeSheet(); res(true); };
     sheetCleanup = () => res(false);
@@ -2792,7 +2793,7 @@ Object.assign(ACT, {
   "w-open": el => trStartChecked(null, null, el.dataset.w),
   "w-cancel": async () => { readLogFields(); const w = TR.w;
     const dirty = w && (w.isNew ? w.entries.some(e => e.weight != null || (e.note || "").trim() || e.done || e.subFor) : !!wdRead());
-    if (dirty && !(await confirmBox("לבטל את האימון?", w.isNew ? "מה שרשמת באימון הזה יימחק." : "השינויים שעשית לא יישמרו.", "בטל"))) return;
+    if (dirty && !(await (w.isNew ? confirmBox("לבטל את האימון?", "מה שרשמת באימון הזה יימחק.", "בטל אימון", "המשך") : confirmBox("לבטל את השינויים?", "האימון יישאר כמו שהיה לפני העריכה.", "בטל שינויים", "המשך")))) return;
     wdClear(); TR.mode = "home"; TR.w = null; render(); },
   "w-save": () => trSaveWorkout(),
   "sw-open": el => openSwap(+el.dataset.i),
