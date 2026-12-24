@@ -290,6 +290,9 @@ header.top .store-pill > span{overflow:hidden;text-overflow:ellipsis}
 .kd-item .m{font-size:.85rem;color:var(--muted)}
 .kd-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--accent);margin-left:6px;vertical-align:middle}
 @media (prefers-reduced-motion: reduce){#kd-side,#kd-pop{animation:none}}
+.swap-for{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.swap-list{display:flex;flex-direction:column;gap:8px}
+.swap-list button{display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:start;width:100%}
 .wex.wdone-card{padding-top:12px;padding-bottom:12px}
 .wex.wdone-card .wdone-info{opacity:.5;filter:grayscale(1);min-width:0}
 .wex.wdone-card .wdone-info b{text-decoration:line-through;text-decoration-thickness:1px}
@@ -2298,10 +2301,57 @@ function progressSeries(ctx, key){
   return pts;
 }
 const exKey = e => e.lib ? "lib:" + e.lib : "n:" + norm(e.name);
+/* [key, name, isSub]: exercises that were only ever done as a one-time replacement come last (isSub) */
 function progressOptions(ctx){
-  const seen = new Map();
-  workoutsOf(ctx).forEach(w => (w.entries || []).forEach(e => { if (e.weight != null && e.weight !== "" && !seen.has(exKey(e))) seen.set(exKey(e), e.name); }));
-  return [...seen.entries()];
+  const seen = new Map(), own = new Set();
+  workoutsOf(ctx).forEach(w => (w.entries || []).forEach(e => { const k = exKey(e); if (!e.subFor) own.add(k); if (e.weight != null && e.weight !== "" && !seen.has(k)) seen.set(k, e.name); }));
+  programsOf(ctx).forEach(p => (p.days || []).forEach(d => (d.ex || []).forEach(x => own.add(exKey(x)))));
+  const all = [...seen.entries()].map(([k, n]) => [k, n, !own.has(k)]);
+  return [...all.filter(o => !o[2]), ...all.filter(o => o[2])];
+}
+
+/* ---- one-time replacement of an exercise inside one workout ----
+   The entry itself becomes the replacement (its own name, weight and history); entry.subFor keeps the original
+   exercise. The program is never changed, so the next workout starts with the original again. */
+const sameEx = (a, b) => !!((a.lib && a.lib === b.lib) || norm(a.name) === norm(b.name));
+const entryOriginal = e => e.subFor || e;
+const swapsOf = (ctx, key) => workoutsOf(ctx).flatMap(w => (w.entries || []).filter(e => e.subFor && exKey(e.subFor) === key).map(e => ({date: w.date, name: e.name, v: e.weight != null && e.weight !== "" ? +e.weight : null})));
+function pastSubs(orig, beforeId){
+  const out = [];
+  workoutsOf("self").forEach(w => { if (w.id === beforeId) return; (w.entries || []).forEach(e => { if (e.subFor && sameEx(e.subFor, orig) && !out.some(x => sameEx(x, e))) out.push(e); }); });
+  return out;
+}
+/* a typed name I already know (program or past workout) keeps its demo and joins the same history */
+function knownExercise(name){
+  const n = norm(name);
+  for (const p of programsOf("self")) for (const d of p.days || []) for (const x of d.ex || []) if (norm(x.name) === n) return x;
+  for (const w of workoutsOf("self")) for (const e of w.entries || []) if (norm(e.name) === n) return e;
+  return null;
+}
+let SWAP = null;
+function openSwap(i){
+  readLogFields(); const w = TR.w, e = w && w.entries[i]; if (!e) return;
+  const orig = entryOriginal(e); const subs = pastSubs(orig, w.id).filter(x => !sameEx(x, e)).slice(0, 6); SWAP = {i, subs};
+  openSheet(`<div class="sheet-head"><h2>החלפת תרגיל</h2>${CLOSE_BTN}</div>
+    <p class="muted" style="margin-top:0">במקום <b dir="auto">${esc(orig.name)}</b>, רק באימון הזה. התוכנית לא משתנה.</p>
+    ${subs.length ? `<div class="sect-label">החלפות קודמות</div><div class="swap-list">${subs.map((x, j) => { const l = lastFor("self", x, w.id); return `<button class="btn" data-act="sw-pick" data-j="${j}"><span dir="auto">${esc(x.name)}</span>${l ? `<span class="muted small num">${gkg(l.e.weight)} ק״ג</span>` : ""}</button>`; }).join("")}</div>` : ""}
+    <label class="field" style="margin-top:14px">${subs.length ? "או תרגיל אחר" : "איזה תרגיל עשית במקום?"}<input id="sw-name" type="text" dir="auto" maxlength="80" autocomplete="off" enterkeyhint="done" placeholder="למשל: פרפר במכונה"></label>
+    <div class="actions"><button class="btn" data-act="close-sheet">ביטול</button><button class="btn primary" data-act="sw-text">החלף</button></div>`);
+}
+function swapTo(x){
+  const w = TR.w, i = SWAP ? SWAP.i : -1, e = w && w.entries[i]; if (!e) return;
+  const o = e.subFor || {name: e.name, lib: e.lib || null, yt: e.yt || "", notes: e.notes || "", weight: e.weight != null ? e.weight : null};
+  SWAP = null; closeSheet();
+  if (sameEx(x, o)) { if (e.subFor) swapUndo(i); return; }
+  w.entries[i] = {...e, name: x.name, lib: x.lib || null, yt: x.yt || "", notes: "", weight: null, done: false, subFor: o};
+  TR.wedit.delete(i); render(); wdSaveNow();
+}
+async function swapUndo(i){
+  readLogFields(); const e = TR.w && TR.w.entries[i]; if (!e || !e.subFor) return;
+  if (e.weight != null && !(await confirmBox("לחזור לתרגיל המקורי?", `המשקל שרשמת ל״${e.name}״ באימון הזה יימחק.`, "חזור למקורי"))) return;
+  const {subFor: o, ...rest} = e;
+  TR.w.entries[i] = {...rest, name: o.name, lib: o.lib || null, yt: o.yt || "", notes: o.notes || "", weight: o.weight != null ? o.weight : null, done: false};
+  TR.wedit.delete(i); render(); wdSaveNow();
 }
 
 /* ---- saving (self → my Store; coach → the trainee's docs directly) ---- */
@@ -2553,11 +2603,14 @@ function kdClose(markSeen = true){
 document.addEventListener("keydown", e => { if (e.key === "Escape" && KD.view) kdClose(); });
 
 /* ---- small chart: weight per workout for one exercise ---- */
-function progressChart(pts){
+/* swaps: days the exercise was replaced; drawn as hollow marks on the base line, never mixed into the weights */
+function progressChart(pts, swaps = []){
   if (!pts.length) return `<div class="muted small">עוד אין משקלים רשומים לתרגיל הזה.</div>`;
   const W = 320, H = 150, pl = 36, pr = 10, pt = 12, pb = 22;
   let lo = Math.min(...pts.map(p => p.v)), hi = Math.max(...pts.map(p => p.v)); if (hi - lo < 2) { lo -= 1; hi += 1; }
-  const x = i => pts.length === 1 ? (pl + W - pr) / 2 : pl + i * (W - pl - pr) / (pts.length - 1);
+  const ev = [...pts.map(p => ({p, date: p.date})), ...swaps.map(q => ({q, date: q.date}))].sort((a, b) => a.date.localeCompare(b.date));
+  const xe = i => ev.length === 1 ? (pl + W - pr) / 2 : pl + i * (W - pl - pr) / (ev.length - 1);
+  const pos = pts.map(p => ev.findIndex(o => o.p === p)); const x = i => xe(pos[i]);
   const y = v => pt + (hi - v) / (hi - lo) * (H - pt - pb);
   const line = pts.map((p, i) => (i ? "L" : "M") + x(i).toFixed(1) + "," + y(p.v).toFixed(1)).join("");
   const first = pts[0].v, last = pts[pts.length - 1].v, diff = Math.round((last - first) * 10) / 10;
@@ -2565,10 +2618,12 @@ function progressChart(pts){
     ${[lo, (lo + hi) / 2, hi].map(v => `<line x1="${pl}" x2="${W - pr}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" stroke-dasharray="2 3"/><text x="${pl - 5}" y="${y(v) + 4}" text-anchor="end" font-size="10" fill="var(--muted)">${g1(v)}</text>`).join("")}
     <path d="${line}" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
     ${pts.map((p, i) => `<circle cx="${x(i)}" cy="${y(p.v)}" r="3.5" fill="var(--accent)" stroke="var(--surface)" stroke-width="1.5"><title>${esc(niceDate(p.date))}: ${g1(p.v)} ק״ג</title></circle>`).join("")}
-    <text x="${x(0)}" y="${H - 5}" text-anchor="start" font-size="10" fill="var(--muted)">${esc(parseKey(pts[0].date).toLocaleDateString("he-IL", {day:"numeric", month:"numeric"}))}</text>
-    ${pts.length > 1 ? `<text x="${x(pts.length - 1)}" y="${H - 5}" text-anchor="end" font-size="10" fill="var(--muted)">${esc(parseKey(pts[pts.length - 1].date).toLocaleDateString("he-IL", {day:"numeric", month:"numeric"}))}</text>` : ""}
+    ${ev.map((o, i) => o.q ? `<circle class="swap-mark" cx="${xe(i)}" cy="${H - pb}" r="3.5" fill="var(--surface)" stroke="var(--muted)" stroke-width="1.5"><title>${esc(niceDate(o.date))}: הוחלף ב${esc(o.q.name)}</title></circle>` : "").join("")}
+    <text x="${xe(0)}" y="${H - 5}" text-anchor="start" font-size="10" fill="var(--muted)">${esc(parseKey(ev[0].date).toLocaleDateString("he-IL", {day:"numeric", month:"numeric"}))}</text>
+    ${ev.length > 1 ? `<text x="${xe(ev.length - 1)}" y="${H - 5}" text-anchor="end" font-size="10" fill="var(--muted)">${esc(parseKey(ev[ev.length - 1].date).toLocaleDateString("he-IL", {day:"numeric", month:"numeric"}))}</text>` : ""}
   </svg></div>
-  <div class="small">${pts.length} אימונים · ${g1(first)} ← ${g1(last)} ק״ג${pts.length > 1 ? ` (<b style="color:var(--${diff >= 0 ? "deficit" : "surplus"})">${diff > 0 ? "+" : diff < 0 ? "−" : ""}${g1(Math.abs(diff))} ק״ג</b>)` : ""}</div>`;
+  <div class="small">${pts.length} אימונים · ${g1(first)} ← ${g1(last)} ק״ג${pts.length > 1 ? ` (<b style="color:var(--${diff >= 0 ? "deficit" : "surplus"})">${diff > 0 ? "+" : diff < 0 ? "−" : ""}${g1(Math.abs(diff))} ק״ג</b>)` : ""}</div>
+  ${swaps.length ? `<div class="muted small swap-notes">${swaps.slice(0, 3).map(q => `<div dir="auto">○ ${esc(parseKey(q.date).toLocaleDateString("he-IL", {day:"numeric", month:"numeric"}))} · הוחלף ב${esc(q.name)}${q.v != null ? `, ${gkg(q.v)} ק״ג` : ""}</div>`).join("")}${swaps.length > 3 ? `<div>ועוד ${swaps.length - 3} החלפות קודמות</div>` : ""}</div>` : ""}`;
 }
 
 /* ---- shared pieces ---- */
@@ -2598,7 +2653,7 @@ function workoutRow(ctx, w){
     ${ctx === "self" ? `<button class="icon-btn" data-act="w-del-row" data-w="${esc(w.id)}" aria-label="מחק את האימון מ־${esc(niceDate(w.date))}"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13M10 11v5M14 11v5"/></svg></button>` : ""}
     ${ctx !== "self" ? (k ? `<button class="btn ghost sm" data-act="k-del" data-w="${esc(w.id)}">בטל כל הכבוד</button>` : `<button class="btn sm" data-act="k-give" data-w="${esc(w.id)}">כל הכבוד</button>`) : ""}
   </div>
-  ${ctx !== "self" && TR.open === w.id ? `<div class="wdetail">${(w.entries || []).map(e => `<div class="exline"><span dir="auto">${e.done ? '<b class="ok" aria-label="בוצע">✓</b> ' : ""}${esc(e.name)}</span><span class="num">${e.weight != null ? gkg(e.weight) + " ק״ג" : "–"}</span></div>${e.note ? `<div class="muted small exnote" dir="auto">${esc(e.note)}</div>` : ""}`).join("")}</div>` : ""}`;
+  ${ctx !== "self" && TR.open === w.id ? `<div class="wdetail">${(w.entries || []).map(e => `<div class="exline"><span dir="auto">${e.done ? '<b class="ok" aria-label="בוצע">✓</b> ' : ""}${esc(e.name)}</span><span class="num">${e.weight != null ? gkg(e.weight) + " ק״ג" : "–"}</span></div>${e.subFor ? `<div class="muted small exnote" dir="auto">במקום ${esc(e.subFor.name)}</div>` : ""}${e.note ? `<div class="muted small exnote" dir="auto">${esc(e.note)}</div>` : ""}`).join("")}</div>` : ""}`;
 }
 /* recent workouts: more than 3 → a scrolling box about 3 rows tall */
 function wlistHTML(ctx, list){
@@ -2611,8 +2666,8 @@ function progressCard(ctx){
   const key = (TR.prog && TR.prog[ctx] && opts.some(o => o[0] === TR.prog[ctx])) ? TR.prog[ctx] : opts[0][0];
   return `<section class="card stack" aria-label="התקדמות">
     <h3>התקדמות במשקל</h3>
-    <select id="tr-prog" data-ctx="${esc(ctx)}" aria-label="בחר תרגיל">${opts.map(([k, n]) => `<option value="${esc(k)}" ${k === key ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
-    ${progressChart(progressSeries(ctx, key))}
+    <select id="tr-prog" data-ctx="${esc(ctx)}" aria-label="בחר תרגיל">${(() => { const o = ([k, n]) => `<option value="${esc(k)}" ${k === key ? "selected" : ""}>${esc(n)}</option>`; const subs = opts.filter(x => x[2]); return opts.filter(x => !x[2]).map(o).join("") + (subs.length ? `<optgroup label="תחליפים">${subs.map(o).join("")}</optgroup>` : ""); })()}</select>
+    ${progressChart(progressSeries(ctx, key), swapsOf(ctx, key))}
   </section>`;
 }
 
@@ -2645,11 +2700,12 @@ function logView(){
     <label class="field">תאריך<input id="w-date" type="date" dir="ltr" value="${esc(w.date)}" max="${esc(baseKey())}"></label>
     ${w.entries.map((e, i) => { const last = lastFor("self", e, w.id);
       if (e.done && !TR.wedit.has(i)) return `<section class="card wex wdone-card" aria-label="${esc(e.name)} – בוצע"><div class="row between">
-        <div class="wdone-info"><b dir="auto">✓ ${esc(e.name)}</b><div class="small muted">${e.weight != null ? `<span class="num">${gkg(e.weight)}</span> ק״ג` : "בלי משקל"}${(e.note || "").trim() ? ` · <span dir="auto">${esc(e.note.trim())}</span>` : ""}</div></div>
+        <div class="wdone-info"><b dir="auto">✓ ${esc(e.name)}</b><div class="small muted">${e.subFor ? `<span dir="auto">במקום ${esc(e.subFor.name)}</span> · ` : ""}${e.weight != null ? `<span class="num">${gkg(e.weight)}</span> ק״ג` : "בלי משקל"}${(e.note || "").trim() ? ` · <span dir="auto">${esc(e.note.trim())}</span>` : ""}</div></div>
         <button class="btn primary sm" data-act="w-edit-ex" data-i="${i}">ערוך</button></div></section>`;
       return `<section class="card stack wex">
         <div class="row between"><b dir="auto">${esc(e.name)}</b><span class="tag num">${esc(e.sets)}×${esc(e.reps)}</span></div>
-        <div class="row between"><label class="check done-check"><input type="checkbox" data-wdone="${i}" ${e.done ? "checked" : ""}><span>בוצע</span></label>${e.done ? `<button class="btn sm" data-act="w-fold-ex" data-i="${i}">סיימתי</button>` : ""}</div>
+        ${e.subFor ? `<div class="swap-for small"><span class="muted" dir="auto">במקום ${esc(e.subFor.name)}</span><button class="btn ghost sm" data-act="sw-undo" data-i="${i}">חזור למקורי</button></div>` : ""}
+        <div class="row between"><label class="check done-check"><input type="checkbox" data-wdone="${i}" ${e.done ? "checked" : ""}><span>בוצע</span></label>${e.done ? `<button class="btn sm" data-act="w-fold-ex" data-i="${i}">סיימתי</button>` : `<button class="btn sm" data-act="sw-open" data-i="${i}" aria-label="החלף את ${esc(e.name)} באימון הזה">החלף</button>`}</div>
         ${e.notes ? `<div class="note" dir="auto">${esc(e.notes)}</div>` : ""}
         ${e.lib || ytOk(e.yt) ? `<details><summary class="small">איך עושים את זה</summary><div class="stack" style="margin-top:8px">${e.lib ? demoHTML(e.lib, true) : ""}${ytLink(e.yt)}</div></details>` : ""}
         <div class="row"><label class="field grow">משקל בק״ג (לא חובה)<input data-wkg="${i}" inputmode="decimal" dir="ltr" value="${e.weight != null ? esc(e.weight) : ""}" placeholder="${last ? esc(last.e.weight) : ""}"></label>
@@ -2735,10 +2791,14 @@ Object.assign(ACT, {
   "w-start": el => trStartChecked(el.dataset.p, el.dataset.d),
   "w-open": el => trStartChecked(null, null, el.dataset.w),
   "w-cancel": async () => { readLogFields(); const w = TR.w;
-    const dirty = w && (w.isNew ? w.entries.some(e => e.weight != null || (e.note || "").trim() || e.done) : !!wdRead());
+    const dirty = w && (w.isNew ? w.entries.some(e => e.weight != null || (e.note || "").trim() || e.done || e.subFor) : !!wdRead());
     if (dirty && !(await confirmBox("לבטל את האימון?", w.isNew ? "מה שרשמת באימון הזה יימחק." : "השינויים שעשית לא יישמרו.", "בטל"))) return;
     wdClear(); TR.mode = "home"; TR.w = null; render(); },
   "w-save": () => trSaveWorkout(),
+  "sw-open": el => openSwap(+el.dataset.i),
+  "sw-pick": el => { const x = SWAP && SWAP.subs[+el.dataset.j]; if (x) swapTo(x); },
+  "sw-text": () => { const inp = $("#sw-name"), name = (inp.value || "").trim().replace(/\s+/g, " "); if (!name) { toast("כתוב את שם התרגיל."); inp.focus(); return; } swapTo(knownExercise(name) || {name}); },
+  "sw-undo": el => swapUndo(+el.dataset.i),
   "kd-open": () => kdShow("side", kdList()),
   "kd-close": () => kdClose(),
   "kd-go": el => { const wid = el.dataset.w; kdClose(); closeSheet(); S.sec = "train"; S.tab = "train"; trStartChecked(null, null, wid); },
@@ -2768,6 +2828,8 @@ document.addEventListener("change", e => {
   else if (t.id === "tr-prog") { TR.prog = TR.prog || {}; TR.prog[t.dataset.ctx] = t.value; render(); }
   else if (t.id === "adm-food" || t.id === "adm-train") { const f = $("#adm-food").checked, tr = $("#adm-train").checked; adminSetModules(t.dataset.id, f, tr); }
 });
+
+document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.id === "sw-name") { e.preventDefault(); ACT["sw-text"](); } });
 
 Auth.start();
 </script>
