@@ -238,7 +238,8 @@ body.signed-out .secbar,body.signed-out .viewbar{display:none}
 .viewbar[hidden]{display:none}
 .viewbar select{width:100%;min-height:46px;-webkit-appearance:none;appearance:none;border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--ink,inherit);font:inherit;font-weight:700;padding:0 16px 0 44px;cursor:pointer}
 .viewbar svg{position:absolute;left:32px;top:50%;width:18px;height:18px;transform:translateY(-50%);pointer-events:none;color:var(--accent)}
-body.coach-view nav.tabs{display:none}
+body.coach-view nav.tabs,body.no-tabs nav.tabs{display:none}
+body.no-tabs main{padding-bottom:36px}
 /* training */
 .btn.sm{min-height:38px;padding:6px 12px;font-size:.9rem;border-radius:13px}
 .prog{display:flex;flex-direction:column;gap:10px}
@@ -2245,10 +2246,13 @@ const MODS = () => { const p = Auth.profile || {}; const m = {food: p.food_enabl
   return m; };
 const TAB_MOD = {today:"food", saved:"food", history:"food", train:"train"};
 /* Two sections, picked at the top: תזונה (food, default) and תוכנית אימון (training).
-   The bottom tabs show only the chosen section's tabs, plus הגדרות. The coach's trainees area is a separate view (setView). */
+   The bottom tabs show only the chosen section's tabs, plus הגדרות.
+   In the training section אימונים would be the only tab, so the whole bar is hidden; a trainee who has only training
+   keeps it, because הגדרות holds their logout, name and export. The coach's trainees area is a separate view (setView). */
 function applyModules(){
   const m = MODS();
   if (!m[S.sec]) S.sec = m.food ? "food" : m.train ? "train" : S.sec;
+  document.body.classList.toggle("no-tabs", S.sec === "train" && m.food && m.train);
   const bar = $("#secbar"); if (bar) { bar.hidden = !(m.food && m.train);
     bar.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.s === S.sec))); }
   document.querySelectorAll("nav.tabs button[data-tab]").forEach(b => { const need = TAB_MOD[b.dataset.tab]; if (need) b.style.display = need === S.sec && m[need] ? "" : "none"; });
@@ -2773,7 +2777,7 @@ async function adminSetModules(id, food, train){
 /* ---- events ---- */
 Object.assign(ACT, {
   "sec": el => { const sec = el.dataset.s; if (sec === S.sec) return; wdPark(); S.sec = sec;
-    if (S.tab !== "admin" && S.tab !== "settings") S.tab = sec === "food" ? "today" : "train";
+    if (S.tab !== "admin" && (S.tab !== "settings" || sec === "train")) S.tab = sec === "food" ? "today" : "train";
     if (TR.mode !== "home" && !(TR.mode === "edit" && TR.ctx !== "self" && S.tab === "admin" && sec === "train")) { TR.mode = "home"; TR.draft = null; TR.w = null; }
     closeSheet(); render(); window.scrollTo(0, 0); },
   "p-new": el => trOpenEditor(el.dataset.ctx, null),
